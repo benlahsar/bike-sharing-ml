@@ -53,17 +53,18 @@ columns to retain or remove.
 
 ## Project scope
 
-This is a **regression-only** project. Linear Regression is the primary
-model.
+This is a **regression-only** project. It compares Linear Regression,
+Ridge, and Lasso, with a mean-prediction baseline.
 
 The workflow covers:
 
 1.  Dataset inspection and EDA.
 2.  Data cleaning and preprocessing.
 3.  Feature selection and justified feature engineering.
-4.  Chronological training/testing split.
-5.  Linear Regression training.
-6.  Evaluation and comparison with a baseline.
+4.  Chronological train/validation/test split.
+5.  Leak-free preprocessing and comparison of three regression models.
+6.  Hyperparameter selection on training data and evaluation against a
+    baseline.
 7.  Interpretation, diagnostics, and limitations.
 
 Classification and unrelated application development are outside the
@@ -75,10 +76,11 @@ Suggested structure:
 
 ``` text
 bike-sharing-ml/
-├── data/
-│   └── hour.csv
-├── notebooks/
-│   └── 01_bike_sharing_demand_prediction.ipynb
+├── src/
+│   ├── data/
+│   │   └── hour.csv
+│   └── notebooks/
+│       └── eda.ipynb
 ├── results/
 │   ├── figures/
 │   └── metrics/
@@ -139,12 +141,12 @@ uv add pandas numpy matplotlib seaborn scikit-learn jupyter
 
 Download and extract the [official UCI dataset ZIP
 archive](https://archive.ics.uci.edu/static/public/275/bike%2Bsharing%2Bdataset.zip).
-Place `hour.csv` inside the `data/` directory.
+Place `hour.csv` inside `src/data/`.
 
 Expected path:
 
 ``` text
-data/hour.csv
+src/data/hour.csv
 ```
 
 ### 4. Start Jupyter
@@ -153,7 +155,13 @@ data/hour.csv
 uv run jupyter lab
 ```
 
-Open the project notebook from the `notebooks/` directory.
+Open `src/notebooks/eda.ipynb`.
+
+Execute the notebook from the repository root with:
+
+``` bash
+uv run jupyter nbconvert --to notebook --execute --inplace src/notebooks/eda.ipynb
+```
 
 Run Python scripts with:
 
@@ -179,41 +187,43 @@ outputs rather than assumptions.
 
 ### 2. Preprocessing and feature engineering
 
-Preprocessing decisions are made after inspecting the data. They may
-include:
+The notebook performs EDA on the training period only. Preprocessing
+decisions include:
 
 -   Excluding target-leaking columns (`casual` and `registered`).
--   Removing identifier columns that do not provide useful predictive
-    information.
--   Encoding categorical variables.
--   Considering cyclical representations for time-related variables.
--   Examining multicollinearity, particularly between `temp` and
-    `atemp`.
+-   Excluding raw identifiers (`instant` and `dteday`).
+-   One-hot encoding calendar and weather categories.
+-   Representing month with cyclical sine and cosine features.
+-   Examining multicollinearity between `temp` and `atemp`.
 
-Fit preprocessing transformations on training data only. Scikit-learn
-`Pipeline` and `ColumnTransformer` are preferred to help prevent data
-leakage.
+Scikit-learn `Pipeline` and `ColumnTransformer` keep preprocessing
+within each training fold.
 
 ### 3. Training and testing strategy
 
 Because observations are time-dependent, use a **chronological split**,
 not a random split.
 
-Initial plan:
+The notebook uses a chronological 60/20/20 split:
 
--   80% of observations for training.
--   20% of observations for testing.
+-   60% of the earliest observations for training.
+-   20% for validation and model selection.
+-   20% of the latest observations for final testing.
 
-Use earlier observations for training and later observations for
-testing. Document the split strategy and any changes.
+`TimeSeriesSplit` evaluates the candidate models chronologically and
+tunes Ridge/Lasso hyperparameters on the training period only. The
+validation period selects the model. The test period is reserved for
+the final comparison.
 
 Reserve the test set for final evaluation. Do not use it to fit
 preprocessing steps or make modeling decisions.
 
 ### 4. Model
 
-The primary model is **Linear Regression**, implemented with
-scikit-learn.
+The notebook compares **LinearRegression**, **Ridge**, and **Lasso**,
+implemented with scikit-learn. The `alpha` hyperparameter for Ridge and
+Lasso is selected by chronological cross-validation on the training
+period. A `DummyRegressor(strategy="mean")` provides the baseline.
 
 It estimates a linear relationship between selected input features and
 hourly rental demand. Its coefficients describe how the model's
@@ -241,8 +251,7 @@ Evaluate the model using:
                                       a mean baseline
   -----------------------------------------------------------------------
 
-Compare the model with a simple baseline, such as predicting the mean
-rental demand from the training set.
+Compare all three models with the mean-prediction baseline.
 
 Useful diagnostic visualizations include:
 
@@ -250,20 +259,23 @@ Useful diagnostic visualizations include:
 -   Residual distribution.
 -   Residuals versus predicted values.
 
-**Add evaluation results after executing the model. No performance
-values are assumed in advance.**
-
 ## Results
 
-Complete this section after training and evaluating the model. Include:
+Running the notebook exports validation and test metrics to
+`results/metrics/validation_metrics.csv` and
+`results/metrics/test_metrics.csv`. The latest executed test metrics are:
 
--   Baseline and Linear Regression metrics.
--   A comparison of model performance.
--   Important EDA findings.
--   Interpretation of relevant model coefficients.
--   Diagnostic plots and observations.
+| Model | MAE | MSE | RMSE | R² |
+|---|---:|---:|---:|---:|
+| LinearRegression | 97.232 | 19150.851 | 138.387 | 0.606 |
+| Ridge | 97.246 | 19155.036 | 138.402 | 0.606 |
+| Lasso | 98.503 | 19515.878 | 139.699 | 0.599 |
+| DummyRegressor | 174.985 | 54106.656 | 232.608 | -0.113 |
 
-Report only results produced by the actual implementation.
+These values were generated by the notebook execution and are saved in
+the metrics CSV. The EDA training period measured a `temp`/`atemp`
+correlation of 0.992, so `atemp` is excluded from model features.
+Diagnostic and EDA figures are saved in `results/figures/`.
 
 ## Limitations
 
@@ -271,8 +283,8 @@ Report only results produced by the actual implementation.
 -   The observations cover 2011--2012 and may not reflect current travel
     patterns or demand.
 -   Findings may not generalize to other cities or periods.
--   Linear Regression may not capture nonlinear relationships or complex
-    interactions.
+-   Linear Regression, Ridge, and Lasso may not capture nonlinear
+    relationships or complex interactions.
 -   Performance depends on selected features, preprocessing decisions,
     and the chronological evaluation period.
 -   Observational relationships do not prove causation.
@@ -297,12 +309,13 @@ Report only results produced by the actual implementation.
 
 ## Project status
 
-**In progress** --- dataset exploration, preprocessing, model
-development, and evaluation are to be completed and documented.
+**Notebook workflow implemented** --- EDA, chronological splitting,
+three regression models, validation, final test metrics, and diagnostic
+figures are reproducible from the notebook.
 
 ------------------------------------------------------------------------
 
 **Academic subject:** Machine Learning\
 **Task:** Regression\
-**Primary algorithm:** Linear Regression\
+**Algorithms:** LinearRegression, Ridge, and Lasso\
 **Dataset:** UCI Bike Sharing Dataset (`hour.csv`)
